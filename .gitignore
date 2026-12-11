@@ -3,3 +3,7 @@
 __pycache__/
 .venv/
 venv/
+reported_channels.json
+report_evidence/
+*.session
+*.session-journal
