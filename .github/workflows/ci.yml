@@ -1,0 +1,21 @@
+name: CI
+
+# فحص الكود فقط — لا أسرار، ولا اتصال بـ Telegram، ولا إرسال أي بلاغ.
+on:
+  push:
+    branches: [ main, "feature/**" ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Syntax check
+        run: python -m py_compile config.py reporter.py gen_session.py main.py database.py keyboards.py templates.py

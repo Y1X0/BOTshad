@@ -1,0 +1,43 @@
+# Render Blueprint — تشغيل بوت BOTshad كـ worker بنظام polling.
+#
+# البوت تفاعلي بالكامل: أمر /report للمالك فقط، ولا يُرسل أي بلاغ تلقائياً —
+# المالك يقرّر كل بلاغ بنفسه داخل المحادثة. لا يوجد جدول ولا تشغيل تلقائي.
+#
+# في Render:  New → Blueprint → اختر هذا الريبو. تملأ القيم السرية في اللوحة.
+# القرص الدائم (disk) يحفظ القفل ضد التكرار والأدلة بين عمليات النشر؛ وهو
+# يحتاج خطة مدفوعة. على الخطة المجانية احذف قسم disk والمتغيرات الثلاثة التي
+# تشير إلى /data — لكن انتبه أن القفل والأدلة ستُمسح مع كل نشر.
+
+services:
+  - type: worker
+    name: botshad
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    autoDeploy: true
+    disk:
+      name: botshad-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      # الحالة والأدلة وقاعدة البيانات على القرص الدائم حتى لا تُمسح مع كل نشر
+      - key: REPORT_STATE_FILE
+        value: /data/reported_channels.json
+      - key: REPORT_EVIDENCE_DIR
+        value: /data/report_evidence
+      - key: DATABASE_PATH
+        value: /data/report_lab.db
+      # ---- تُدخلها إنت في لوحة Render (سرية) ----
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS          # الـ id تبعك — بدونه /report مرفوض للجميع
+        sync: false
+      - key: API_ID             # من my.telegram.org
+        sync: false
+      - key: API_HASH
+        sync: false
+      - key: REPORT_SESSION     # ناتج gen_session.py من جهازك بحسابك أنت
+        sync: false
