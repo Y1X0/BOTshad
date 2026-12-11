@@ -5,8 +5,12 @@ from aiogram.filters import CommandStart, Command
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery
-from config import BOT_TOKEN, ADMIN_IDS
+from aiogram.client.default import DefaultBotProperties
+from config import (
+    BOT_TOKEN, ADMIN_IDS, API_ID, API_HASH, REPORT_SESSION, report_ready,
+)
 from database import init_db, save_simulation, get_user_count
+from reporter import execute_report, ReportInput
 from keyboards import (
     main_menu, back_menu, type_menu, template_menu,
     route_menu, count_menu, confirm_menu, kb
@@ -194,6 +198,114 @@ async def run_sim(call: CallbackQuery, state: FSMContext):
     )
     await call.answer("تم حفظ تقرير المحاكاة")
 
+# ===================== أمر البلاغ الحقيقي (للمالك فقط) =====================
+# بلاغ واحد، على قناة واحدة، من جلسة المالك وحدها. لا يطلب رقماً أو كوداً من
+# أحد، ولا يبلّغ من حسابات غير جلسة المالك، وغير متاح لغير المالك.
+
+KNOWN_CATEGORIES = {
+    "spam", "violence", "pornography", "child abuse", "copyright", "fake",
+    "illegal drugs", "personal details", "geo irrelevant", "illegal content", "other",
+}
+
+
+class ReportFlow(StatesGroup):
+    channel = State()
+    category = State()
+    posts = State()
+
+
+def is_owner(uid: int) -> bool:
+    return uid in ADMIN_IDS
+
+
+@dp.message(Command("report"))
+async def report_start(message: Message, state: FSMContext):
+    if not is_owner(message.from_user.id):
+        await message.answer("هذا الأمر للمالك فقط.", parse_mode=None)
+        return
+    if not report_ready():
+        await message.answer(
+            "البلاغ الحقيقي غير مُهيّأ بعد.\n"
+            "اضبط ADMIN_IDS و API_ID و API_HASH و REPORT_SESSION في .env.\n"
+            "ولّد REPORT_SESSION بتشغيل gen_session.py على جهازك بحسابك أنت.",
+            parse_mode=None,
+        )
+        return
+    await state.clear()
+    await state.set_state(ReportFlow.channel)
+    await message.answer(
+        "بلاغ واحد على قناة واحدة، من حسابك أنت.\n\n"
+        "أرسل رابط القناة أو @المعرّف "
+        "(قناة عامة، أو /c/<id> لقناة خاصة أنت عضو فيها):",
+        parse_mode=None,
+    )
+
+
+@dp.message(ReportFlow.channel)
+async def report_channel(message: Message, state: FSMContext):
+    await state.update_data(channel=(message.text or "").strip())
+    await state.set_state(ReportFlow.category)
+    await message.answer(
+        "اكتب التصنيف، واحداً من:\n"
+        "Spam, Violence, Pornography, Child Abuse, Copyright, Fake, "
+        "Illegal Drugs, Personal Details, Illegal Content, Other.",
+        parse_mode=None,
+    )
+
+
+@dp.message(ReportFlow.category)
+async def report_category(message: Message, state: FSMContext):
+    cat = (message.text or "").strip()
+    if cat.lower() not in KNOWN_CATEGORIES:
+        await message.answer(
+            "تصنيف غير معروف. اكتب واحداً من القائمة، أو Other.", parse_mode=None
+        )
+        return
+    await state.update_data(category=cat)
+    await state.set_state(ReportFlow.posts)
+    await message.answer(
+        "أرسل الأدلة — سطر لكل منشور بالصيغة:\n"
+        "رابط_المنشور | وقت النشر (UTC أو +03:00) | ملاحظة\n\n"
+        "مثال:\n"
+        "https://t.me/example/12 | 2026-12-11 11:30 UTC | منشور مخالف\n\n"
+        "منشور واحد على الأقل، وكل رابط لازم يخصّ القناة نفسها.",
+        parse_mode=None,
+    )
+
+
+@dp.message(ReportFlow.posts)
+async def report_posts(message: Message, state: FSMContext):
+    posts = []
+    for line in (message.text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        url = parts[0] if parts else ""
+        when = parts[1] if len(parts) >= 2 and parts[1] else "Unknown time"
+        note = parts[2] if len(parts) >= 3 and parts[2] else "Referenced post"
+        if url:
+            posts.append((url, when, note))
+    if not posts:
+        await message.answer(
+            "ما في أي رابط. أرسل منشوراً واحداً على الأقل.", parse_mode=None
+        )
+        return
+    data = await state.get_data()
+    await state.clear()
+    await message.answer("جارٍ التحقق والإرسال… قد يأخذ لحظات.", parse_mode=None)
+    report_input = ReportInput(
+        channel=data["channel"],
+        category=data.get("category", "Other"),
+        posts=posts,
+    )
+    try:
+        result = await execute_report(report_input, REPORT_SESSION, API_ID, API_HASH)
+    except Exception as e:  # noqa: BLE001 — تُعرض الرسالة للمالك فقط
+        result = f"فشل: {type(e).__name__}: {e}"
+    await message.answer(result, parse_mode=None)
+
+
 @dp.message(Command("stats"))
 async def stats(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -206,7 +318,7 @@ async def main():
     if not BOT_TOKEN or BOT_TOKEN == "PASTE_YOUR_TELEGRAM_BOT_TOKEN_HERE":
         raise RuntimeError("ضع BOT_TOKEN داخل ملف .env أولاً.")
     await init_db()
-    bot = Bot(BOT_TOKEN)
+    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
